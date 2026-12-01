@@ -67,3 +67,6 @@ logs/
 
 # --- Eval run output ---
 evals/results/
+
+# --- Agent handoff files (spec, tests.lock, reports) ---
+.agents/

@@ -29,7 +29,7 @@ grades its own homework. Splitting the work fixes three things:
 | Agent | Job | Can write | Model | Output |
 |---|---|---|---|---|
 | `pm` | Turn an idea or issue into a spec. Reject anything on the non-goals list in `CLAUDE.md` | `spec.md` only | opus | spec with acceptance criteria |
-| `tester` | Write failing tests and eval cases from the acceptance criteria. Later, run everything and map each criterion to a result | `tests/`, `tests_e2e/`, `evals/cases.yaml` | sonnet | test files, `test-report.md` |
+| `tester` | Write failing tests and eval cases from the acceptance criteria. Later, run everything and map each criterion to a result. Runs evals (real model, real cost) only when the human approves | `tests/`, `tests_e2e/`, `evals/cases.yaml` | sonnet | test files, `test-report.md` |
 | `developer` | Write the code that implements the spec. Done when the Tester's tests pass and the code matches the spec. May not edit the Tester's tests. Does not review its own work | `src/`, `web/`, `config/` | sonnet | code changes, `dev-notes.md` |
 | `reviewer` | Check the diff against the spec and the project rules. Approve or request changes | nothing (read-only) | opus | `review.md` with a verdict |
 
