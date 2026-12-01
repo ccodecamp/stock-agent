@@ -171,7 +171,7 @@ The agents are themselves tested, the same way the chat product has evals:
 
 ## Where ideas come from: user suggestions and the `triage` agent
 
-Status: design, not built yet.
+Status: built (`.claude/agents/triage.md`, eval in `evals/triage_fixtures.yaml`).
 
 The team above starts from one idea. Users of the live app have ideas too,
 and the owner needs to see which ones many people want. A fifth agent,
