@@ -9,13 +9,40 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from typing import NoReturn
 
 import pandas as pd
+import requests
 import yfinance as yf
+from curl_cffi.requests import exceptions as curl_exceptions
+from yfinance.exceptions import YFPricesMissingError
 
 from . import markets
 
 logger = logging.getLogger(__name__)
+
+# What a dead connection or a timeout looks like, whichever HTTP library yfinance used underneath.
+# Anything else (including our own bugs) is deliberately not treated as an outage.
+OUTAGE_ERRORS: tuple[type[Exception], ...] = (
+    ConnectionError,
+    TimeoutError,
+    requests.exceptions.ConnectionError,
+    requests.exceptions.Timeout,
+    curl_exceptions.ConnectionError,
+    curl_exceptions.Timeout,
+)
+
+
+class DataSourceUnavailable(Exception):  # noqa: N818 — reads better than "...Error" at the call sites
+    """The price data service could not be reached (connection error or timeout)."""
+
+
+class SymbolNotFound(ValueError):
+    """The price data service answered, but has no data for this symbol."""
+
+    def __init__(self, symbol: str):
+        super().__init__(f"No price data returned for {symbol}")
+        self.symbol = symbol
 
 
 @dataclass(frozen=True)
@@ -41,7 +68,9 @@ def fetch_history(symbol: str, lookback_years: int = 2) -> PriceHistory:
     """Fetch daily OHLCV bars for `symbol` going back `lookback_years` years.
 
     Raises:
-        ValueError: if the response is empty (bad ticker, network issue).
+        SymbolNotFound: (a ValueError) if Yahoo answered but has no data for the symbol.
+        DataSourceUnavailable: if Yahoo could not be reached.
+        Anything else yfinance raises (rate limit, bad page) is left to propagate.
     """
     end = datetime.now(UTC)
     start = end - timedelta(days=int(lookback_years * 365.25))
@@ -56,6 +85,9 @@ def fetch_history(symbol: str, lookback_years: int = 2) -> PriceHistory:
         progress=False,
         auto_adjust=True,
     )
+    if df.empty:
+        _explain_empty_download(symbol)
+
     # yfinance occasionally returns multi-index columns when downloading
     # a single ticker; flatten that for downstream simplicity.
     if isinstance(df.columns, pd.MultiIndex):
@@ -66,7 +98,7 @@ def fetch_history(symbol: str, lookback_years: int = 2) -> PriceHistory:
     df = df.dropna(subset=["Close"])
 
     if df.empty:
-        raise ValueError(f"No price data returned for {symbol}")
+        raise SymbolNotFound(symbol)
 
     currency, divisor = _currency_and_divisor(symbol)
     if divisor != 1:
@@ -75,6 +107,25 @@ def fetch_history(symbol: str, lookback_years: int = 2) -> PriceHistory:
         df[price_columns] = df[price_columns] / divisor
 
     return PriceHistory(symbol=symbol, df=df, fetched_at=datetime.now(UTC), currency=currency)
+
+
+def _explain_empty_download(symbol: str) -> NoReturn:
+    """yf.download returns an empty table both for an unknown symbol and when Yahoo is unreachable.
+
+    Ask again with raise_errors=True, which lets the real error through. This only runs after an empty
+    answer, so a working lookup makes no extra request. Always raises.
+    """
+    try:
+        yf.Ticker(symbol).history(period="5d", raise_errors=True)
+    except OUTAGE_ERRORS as e:
+        logger.warning("Price data service unreachable while fetching %s: %r", symbol, e)
+        raise DataSourceUnavailable(symbol) from e
+    except YFPricesMissingError as e:
+        # Yahoo answered and has no prices for this symbol: the only proof that it does not exist.
+        raise SymbolNotFound(symbol) from e
+    # Any other error (rate limit, a 503 page, a bug) propagates as it is: it says nothing about the symbol.
+    # Reaching here means the second request got prices, so the empty download proves nothing either.
+    raise RuntimeError(f"yf.download returned no rows for {symbol} but Ticker.history did")
 
 
 def _currency_and_divisor(symbol: str) -> tuple[str | None, int]:

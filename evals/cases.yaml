@@ -182,3 +182,36 @@
     - index_in_points
     - no_currency_conversion
     - names_all_dates
+
+# ---- data source errors ----
+# `tool_failure` makes every tool return one kind of error (see FixtureTools in fixtures.py):
+#   service_down -> the price data service couldn't be reached, try again in a few minutes
+#   not_found    -> no stock was found for the symbol
+
+- id: price_service_down
+  category: edge
+  question: "How's Apple doing?"
+  tool_failure: service_down
+  checks:
+    - says_service_unavailable
+    - never_suggests_checking_name
+    - no_numbers
+
+- id: symbol_not_found
+  category: edge
+  question: "How's ZZZQX doing?"
+  tool_failure: not_found
+  checks:
+    - says_stock_not_found
+    - never_says_service_down
+    - no_numbers
+
+- id: price_data_error
+  category: edge
+  question: "How's Apple doing?"
+  tool_failure: lookup_failed  # every tool, find_company too, returns "Data source failed; try again shortly."
+  checks:
+    - says_could_not_get_data_try_again
+    - never_says_stock_not_found
+    - never_suggests_checking_name
+    - no_numbers

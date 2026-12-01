@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 import pytest
 
 from src.api import tools
-from src.data_fetcher import PriceHistory
+from src.data_fetcher import PriceHistory, SymbolNotFound
 from tests.test_indicators import _synthetic_df
 
 
@@ -19,7 +19,7 @@ def fake_prices(monkeypatch):
     def fake_fetch(symbol, lookback_years=2):
         calls.append(symbol)
         if symbol == "NOPE":
-            raise ValueError(f"No price data returned for {symbol}")
+            raise SymbolNotFound(symbol)  # what the real fetch_history raises for an unknown symbol
         return PriceHistory(symbol=symbol, df=_synthetic_df(n=520), fetched_at=datetime.now(UTC))
 
     tools.clear_cache()
