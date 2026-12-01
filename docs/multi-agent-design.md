@@ -1,6 +1,6 @@
 # Multi-agent development team for Stock Guide
 
-Status: design, not built yet. Each agent ships in its own PR (order at the end).
+Status: built. All four agents are in `.claude/agents/` and the flow runs with `/feature` (`.claude/skills/feature/`).
 
 ## Goal
 
