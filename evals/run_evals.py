@@ -43,7 +43,7 @@ def parse_check(spec) -> tuple[str, object]:
 
 def run_case_once(case: dict, **chat_kwargs) -> Run:
     """chat_kwargs go to stream_chat (model=, client=, ...)."""
-    tools = FixtureTools()
+    tools = FixtureTools(failure=case.get("tool_failure"))
     text, error = [], None
     for event in stream_chat([{"role": "user", "content": case["question"]}], tool_runner=tools, **chat_kwargs):
         if event["type"] == "text":

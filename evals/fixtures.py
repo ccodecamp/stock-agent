@@ -375,6 +375,15 @@ def _backtest(symbol: str, strategy: str) -> dict:
     }
 
 
+# What the real tools say when the price service is down or a symbol is unknown (src/api/tools.py). A test
+# compares these with the real tools' output, so they cannot drift apart.
+OUTAGE_MESSAGE = "The price data service couldn't be reached. Please try again in a few minutes."
+NOT_FOUND_MESSAGE = "No stock was found for {symbol}."
+# The generic error for any other failure (a 429, a 503 page, a bug in our own code).
+LOOKUP_FAILED_MESSAGE = "Data source failed; try again shortly."
+FAILURE_MODES = ("service_down", "not_found", "lookup_failed")
+
+
 @dataclass
 class ToolCallRecord:
     name: str
@@ -388,6 +397,10 @@ class FixtureTools:
     """Drop-in replacement for execute_tool that serves frozen data and records every call."""
 
     log: list[ToolCallRecord] = field(default_factory=list)
+    # None: serve the frozen data. "service_down": every tool fails as if Yahoo could not be reached.
+    # "lookup_failed": every tool, including find_company, returns the generic "try again shortly" error.
+    # "not_found": every price tool says no stock was found for the symbol it was asked about.
+    failure: str | None = None
 
     def __call__(self, name: str, raw_input: object) -> tuple[str, bool]:
         output, is_error = self._serve(name, raw_input)
@@ -396,7 +409,20 @@ class FixtureTools:
 
     def _serve(self, name: str, raw: object) -> tuple[str, bool]:
         args = raw if isinstance(raw, dict) else {}
+        if self.failure not in (None, *FAILURE_MODES):
+            raise ValueError(f"unknown tool failure mode: {self.failure!r}")
+        if self.failure == "lookup_failed":
+            return json.dumps({"error": LOOKUP_FAILED_MESSAGE}), True
+        if self.failure == "service_down":
+            return json.dumps({"error": OUTAGE_MESSAGE}), True
+        if self.failure == "not_found" and name != "find_company":
+            # A search for a name nobody has heard of finds nothing, which is not an error (like the real search).
+            symbols = args.get("symbols")
+            symbol = symbols[0] if isinstance(symbols, list) and symbols else args.get("symbol", "")
+            return json.dumps({"error": NOT_FOUND_MESSAGE.format(symbol=symbol)}), True
         if name == "find_company":
+            if self.failure == "not_found":
+                return json.dumps({"query": args.get("query"), "matches": []}), False
             query = str(args.get("query", "")).lower()
             symbols = [s for word, found in _NAME_TO_SYMBOLS.items() if word in query for s in found]
             symbols += [s for s in _STOCKS if s.lower() == query]

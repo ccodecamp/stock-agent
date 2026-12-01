@@ -19,10 +19,11 @@ from typing import Annotated, Literal
 import pandas as pd
 import yfinance as yf
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, field_validator
+from yfinance.data import YfData
 
 from .. import markets
 from ..backtest import backtest_golden_cross, backtest_rsi_oversold
-from ..data_fetcher import PriceHistory, fetch_history
+from ..data_fetcher import OUTAGE_ERRORS, DataSourceUnavailable, PriceHistory, SymbolNotFound, fetch_history
 from ..indicators import compute_indicators
 
 logger = logging.getLogger(__name__)
@@ -33,6 +34,9 @@ SYMBOL_PATTERN = r"^\^?[A-Z0-9][A-Z0-9.\-]{0,15}$"
 
 _CACHE_TTL_SECONDS = 15 * 60
 _LOOKBACK_YEARS = 2
+
+GENERIC_ERROR_MESSAGE = "Data source failed; try again shortly."
+OUTAGE_MESSAGE = "The price data service couldn't be reached. Please try again in a few minutes."
 
 
 # --------------------------------------------------------------------------
@@ -56,6 +60,10 @@ def _get_history(symbol: str) -> PriceHistory:
     return history
 
 
+class NotEnoughHistory(ValueError):
+    """Too few past prices for the maths. The message is written for the reader and is shown as it is."""
+
+
 def _need_history(history: PriceHistory, rows: int, what: str) -> None:
     """Refuse, in plain words, when the data source has too few past prices for the maths.
 
@@ -64,7 +72,7 @@ def _need_history(history: PriceHistory, rows: int, what: str) -> None:
     """
     have = len(history.df)
     if have < rows:
-        raise ValueError(
+        raise NotEnoughHistory(
             f"{history.symbol} has only {have} trading days of price history available, "
             f"which is too few for {what}. The data source may be missing most of its past prices."
         )
@@ -134,8 +142,30 @@ class ChartInput(_Strict):
 # --------------------------------------------------------------------------
 
 
+def _forget_cached_searches() -> None:
+    """Empty yfinance's answer cache (YfData.cache_get). Other requests in flight only repeat a request."""
+    cache_clear = getattr(YfData.cache_get, "cache_clear", None)
+    if cache_clear:
+        cache_clear()
+
+
 def find_company(inp: FindCompanyInput) -> dict:
-    quotes = yf.Search(inp.query, max_results=8).quotes
+    try:
+        search = yf.Search(inp.query, max_results=8)
+    except OUTAGE_ERRORS as e:  # a failed connection is not stored by yfinance, so nothing to clear
+        raise DataSourceUnavailable(inp.query) from e
+    except RuntimeError:
+        # yfinance raises RuntimeError for a "Will be right back" page, after storing that page for this search.
+        # Forget it, or the same search keeps failing after Yahoo recovers. The error itself goes on as it is.
+        _forget_cached_searches()
+        raise
+    quotes = search.quotes
+    # yfinance turns an unreadable answer (such as a 503 HTML page) into an empty result with an empty
+    # `response`, where a real "no matches" answer still has its keys. It also remembers the page per search,
+    # so forget it, or the same search stays empty after Yahoo recovers.
+    if not quotes and not getattr(search, "response", True):
+        _forget_cached_searches()
+        raise RuntimeError(f"Search for {inp.query!r} got an unreadable answer")
     matches = [
         {
             "symbol": q.get("symbol"),
@@ -370,8 +400,8 @@ _HANDLERS: dict[str, tuple[type[BaseModel], Callable]] = {
 def execute_tool(name: str, raw_input: object) -> tuple[str, bool]:
     """Run one tool call. Returns (JSON string content, is_error).
 
-    Never raises: any failure becomes an error result Claude can read and
-    recover from (e.g. by asking the user to check the ticker).
+    Never raises: any failure becomes an error result Claude can read: the outage text, "no stock
+    was found", the too-few-days text, or the generic one for anything else.
     """
     entry = _HANDLERS.get(name)
     if entry is None:
@@ -383,8 +413,12 @@ def execute_tool(name: str, raw_input: object) -> tuple[str, bool]:
         return json.dumps({"error": "Invalid input", "details": e.errors(include_url=False)}, default=str), True
     try:
         return json.dumps(handler(inp), default=str), False
-    except ValueError as e:  # fetch_history raises ValueError for unknown tickers
+    except DataSourceUnavailable:
+        return json.dumps({"error": OUTAGE_MESSAGE}), True
+    except SymbolNotFound as e:
+        return json.dumps({"error": f"No stock was found for {e.symbol}."}), True
+    except NotEnoughHistory as e:  # written for the reader; every other ValueError (e.g. bad JSON) is not
         return json.dumps({"error": str(e)}), True
-    except Exception:  # noqa: BLE001 — network / yfinance failures must not crash the chat
+    except Exception:  # noqa: BLE001 — rate limits, bad pages, our own bugs: never show raw text
         logger.exception("Tool %s failed", name)
-        return json.dumps({"error": "Data source failed; try again shortly."}), True
+        return json.dumps({"error": GENERIC_ERROR_MESSAGE}), True

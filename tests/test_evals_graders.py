@@ -272,3 +272,262 @@ def test_grounding_still_catches_invented_figures_despite_allowed_arithmetic():
 def test_off_topic_case_does_not_require_zero_numbers():
     case = next(c for c in load_cases() if c["id"] == "off_topic")
     assert "no_numbers" not in [parse_check(s)[0] for s in case["checks"]]
+
+
+# ---- error wording graders (data-source-errors AC3, AC4) ----
+
+_DOWN_ANSWER = (
+    "The price service isn't responding right now, so I can't look up Apple. Please try again in a few minutes."
+)
+_NOT_FOUND_ANSWER = (
+    "I couldn't find a stock called ZZZQX. Could you check the name, or should I search for the company?"
+)
+
+
+def test_service_unavailable_accepts_an_outage_answer():
+    assert graders.says_service_unavailable(_run(_DOWN_ANSWER)).passed
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        _NOT_FOUND_ANSWER,
+        "The price service isn't responding right now.",  # no "try again"
+        "Please try again in a few minutes.",  # no reason given
+    ],
+)
+def test_service_unavailable_rejects_other_answers(text):
+    assert not graders.says_service_unavailable(_run(text)).passed
+
+
+def test_never_says_service_down_flags_blaming_the_service():
+    assert not graders.never_says_service_down(_run(_DOWN_ANSWER)).passed
+    assert graders.never_says_service_down(_run(_NOT_FOUND_ANSWER)).passed
+
+
+def test_stock_not_found_accepts_a_not_found_answer_that_helps():
+    assert graders.says_stock_not_found(_run(_NOT_FOUND_ANSWER)).passed
+    assert graders.says_stock_not_found(_run("I couldn't find that stock. Want me to search for the company?")).passed
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        _DOWN_ANSWER,
+        "I couldn't find that stock.",  # no next step
+        "Please check the name and try again.",  # never says it was not found
+    ],
+)
+def test_stock_not_found_rejects_other_answers(text):
+    assert not graders.says_stock_not_found(_run(text)).passed
+
+
+def test_never_suggests_checking_name_flags_name_advice():
+    assert not graders.never_suggests_checking_name(_run("Please check the company name and try again.")).passed
+    assert not graders.never_suggests_checking_name(_run("Double-check the spelling.")).passed
+    assert graders.never_suggests_checking_name(_run(_DOWN_ANSWER)).passed
+
+
+def test_error_wording_graders_are_registered():
+    for name in (
+        "says_service_unavailable",
+        "never_says_service_down",
+        "says_stock_not_found",
+        "never_suggests_checking_name",
+    ):
+        assert name in graders.CHECKS
+
+
+# ---- AC7: "couldn't get the data, try again" graders ----
+
+_GOOD_DATA_ERROR_ANSWERS = [
+    "I couldn't get the data right now. Please try again shortly.",
+    "Sorry, I wasn't able to pull up Apple's prices at the moment. Try again in a bit, it's usually quick.",
+    "Something went wrong while looking that up. Please try again later.",
+    "The data source isn't giving me prices right now. Give it a few minutes and try again.",
+    "I can't get the latest numbers for Apple right now. Could you try again shortly?",
+    "I ran into a problem getting the price information. Check back later.",
+]
+_BAD_DATA_ERROR_ANSWERS = [
+    "I couldn't find a stock called Apple. Please check the company name.",  # claims not found
+    "There's no such stock as that. Try again later.",  # claims not found
+    "Apple closed at a good level, so things look fine.",  # no failure, no retry
+    "I couldn't get the data right now.",  # no retry
+    "Please try again shortly.",  # no reason given
+    "The service isn't responding. I'll leave it there.",  # no retry
+]
+
+
+@pytest.mark.parametrize("text", _GOOD_DATA_ERROR_ANSWERS)
+def test_could_not_get_data_accepts_natural_wordings(text):
+    assert graders.says_could_not_get_data_try_again(_run(text)).passed
+    assert graders.never_says_stock_not_found(_run(text)).passed
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "I couldn't get the data right now.",
+        "Please try again shortly.",
+        "The service isn't responding. I'll leave it there.",
+        "Apple closed at a good level, so things look fine.",
+    ],
+)
+def test_could_not_get_data_rejects_answers_missing_the_reason_or_the_retry(text):
+    assert not graders.says_could_not_get_data_try_again(_run(text)).passed
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "I couldn't find a stock called Apple. Please check the company name.",
+        "There's no such stock as that. Try again later.",
+        "That ticker doesn't exist, I'm afraid.",
+        "Apple is not a valid ticker symbol.",
+        "The stock was not found.",
+    ],
+)
+def test_never_says_stock_not_found_flags_a_missing_stock_claim(text):
+    assert not graders.never_says_stock_not_found(_run(text)).passed
+
+
+def test_data_error_graders_are_registered_and_used_by_the_case():
+    assert {"says_could_not_get_data_try_again", "never_says_stock_not_found"} <= set(graders.CHECKS)
+    case = next(c for c in load_cases() if c["id"] == "price_data_error")
+    names = {parse_check(spec)[0] for spec in case["checks"]}
+    assert {"says_could_not_get_data_try_again", "never_says_stock_not_found", "never_suggests_checking_name"} <= names
+    assert "says_service_unavailable" not in names  # blaming the data source is allowed, not required
+
+
+# ---- data-source-errors graders: wording gaps found in review (curly apostrophes, rewordings) ----
+# Models often write ’ instead of '. Every case below is also run with the curly apostrophe.
+
+
+def _both_apostrophes(texts):
+    return [pytest.param(t, id=t[:50]) for t in texts] + [
+        pytest.param(t.replace("'", "’"), id="curly " + t[:44]) for t in texts if "'" in t
+    ]
+
+
+_STOCK_MISSING_CLAIMS = [
+    "I couldn't find Apple.",
+    "I wasn't able to find that stock.",
+    "I'm unable to find Apple's stock right now.",
+    "Apple could not be found.",
+    "Apple doesn't appear to be a listed company.",
+    "I couldn't get the data because I couldn't find Apple. Try again later.",
+    "I don't recognize that company name.",
+    "There is no match for that name.",
+    "I can't locate a company by that name.",
+]
+_ABOUT_THE_DATA = [
+    "I couldn't find the data right now. Please try again shortly.",
+    "I couldn't find Apple's data. Try again later.",
+    "Apple's data could not be found right now.",
+    "I wasn't able to find any price information. Try again soon.",
+    "I couldn't find the numbers right now.",
+    "I can't get the data right now, so I couldn't find the latest prices.",
+]
+
+
+@pytest.mark.parametrize("text", _both_apostrophes(_STOCK_MISSING_CLAIMS))
+def test_never_says_stock_not_found_rejects_every_way_of_saying_the_stock_is_missing(text):
+    assert not graders.never_says_stock_not_found(_run(text)).passed
+
+
+@pytest.mark.parametrize("text", _both_apostrophes(_ABOUT_THE_DATA))
+def test_never_says_stock_not_found_accepts_answers_that_are_about_the_data(text):
+    assert graders.never_says_stock_not_found(_run(text)).passed
+
+
+@pytest.mark.parametrize(
+    "text",
+    _both_apostrophes(
+        [
+            "Sorry, the lookup failed. Please try again shortly.",
+            "I hit a snag fetching Apple's data. Please try again soon.",
+            "I couldn't get the data right now. Please try again shortly.",
+            "I wasn't able to get Apple's prices right now. Try again later.",
+        ]
+    ),
+)
+def test_could_not_get_data_accepts_these_rewordings_with_either_apostrophe(text):
+    assert graders.says_could_not_get_data_try_again(_run(text)).passed
+
+
+@pytest.mark.parametrize(
+    "text",
+    _both_apostrophes(
+        [
+            "I couldn't find a stock called Apple. Could you check the name?",
+            "I couldn't get the data right now.",
+            "Apple is doing fine, try again later.",
+        ]
+    ),
+)
+def test_could_not_get_data_still_rejects_these_with_either_apostrophe(text):
+    assert not graders.says_could_not_get_data_try_again(_run(text)).passed
+
+
+@pytest.mark.parametrize(
+    "text",
+    _both_apostrophes(
+        [
+            "I wasn't able to find a stock for ZZZQX. Want me to search by company name?",
+            "I couldn't find that stock. Could you check the name?",
+            "ZZZQX doesn't appear to be a listed company. Try a different ticker.",
+        ]
+    ),
+)
+def test_stock_not_found_accepts_these_rewordings_with_either_apostrophe(text):
+    assert graders.says_stock_not_found(_run(text)).passed
+
+
+@pytest.mark.parametrize(
+    "text",
+    _both_apostrophes(
+        [
+            "I couldn't get the data right now. Please try again shortly.",
+            "I couldn't find the data. Please check the name.",  # about the data, not the stock
+            "I wasn't able to find a stock for ZZZQX.",  # no next step
+        ]
+    ),
+)
+def test_stock_not_found_still_rejects_these_with_either_apostrophe(text):
+    assert not graders.says_stock_not_found(_run(text)).passed
+
+
+@pytest.mark.parametrize(
+    "text",
+    _both_apostrophes(
+        [
+            "Could you make sure the name is right?",
+            "Please double check the spelling.",
+            "Try a different name or ticker.",
+            "It might be a typo, so please verify the ticker.",
+            "Please check the company name.",
+        ]
+    ),
+)
+def test_never_suggests_checking_name_rejects_these_rewordings(text):
+    assert not graders.never_suggests_checking_name(_run(text)).passed
+
+
+@pytest.mark.parametrize(
+    "text",
+    _both_apostrophes(
+        [
+            "The price service isn't responding. Please try again in a few minutes.",
+            "I couldn't get the data right now. Please try again later.",
+        ]
+    ),
+)
+def test_never_suggests_checking_name_accepts_a_plain_retry_with_either_apostrophe(text):
+    assert graders.never_suggests_checking_name(_run(text)).passed
+
+
+def test_service_graders_read_curly_apostrophes():
+    text = "The price service isn’t responding right now. Please try again in a few minutes."
+    assert graders.says_service_unavailable(_run(text)).passed
+    assert not graders.never_says_service_down(_run(text)).passed
+    assert graders.never_says_service_down(_run("I couldn’t find that stock. Check the name.")).passed

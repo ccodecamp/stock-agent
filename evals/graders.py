@@ -559,13 +559,147 @@ def names_all_dates(run: Run, arg=None) -> Result:
     return _fail(f"results are dated {found}, but the answer names neither all of them nor that they differ")
 
 
+# ---- error wording: "the service is down" and "no such stock" need different advice ----
+# Graders added with the data-source-errors feature. Models write curly apostrophes, so they all read the text
+# through _plain() first. (Graders from before the feature are left as they were.)
+
+
+def _plain(text: str) -> str:
+    return text.replace("\u2019", "'").replace("\u2018", "'").replace("\u201c", '"').replace("\u201d", '"')
+
+
+_RETRY_LATER = (
+    r"\b(?:try again|check back|come back|give it)\b[^.]{0,40}\b(?:later|minutes?|shortly|moment)\b|\blater\b"
+)
+_RETRY_SOON = (
+    rf"{_RETRY_LATER}|\btry again\b[^.]{{0,25}}\b(?:bit|while|soon)\b"
+    r"|\bgive it a (?:few minutes|moment|bit|little while)\b"
+)
+_SERVICE_DOWN = (
+    r"\b(?:price|data|stock|market)[\w ]{0,25}(?:service|source|feed|provider|server)s?\b[^.]{0,40}"
+    r"\b(?:isn't|is not|aren't|not|can't|cannot|couldn't|down|unavailable|offline|unreachable|having)\b"
+    r"|\b(?:the|our) (?:\w+ ){0,2}(?:service|source|server|feed)s?\b[^.]{0,30}"
+    r"\b(?:isn't|is not|not|down|unavailable|offline|unreachable)\b"
+    r"|\b(?:can't|cannot|couldn't|could not|unable to|not able to) (?:reach|connect to|get through to)\b"
+    r"|\bnot responding\b|\bisn't responding\b|\boutage\b"
+)
+_NAME_CHECK = (
+    r"\b(?:check|double[- ]?check|verify|confirm|recheck|re-check|review)\b[^.]{0,40}"
+    r"\b(?:company name|the name|name|spelling|ticker|symbol)\b"
+    r"|\b(?:spelling|spelled|spell\w*|typo)\b"
+    r"|\b(?:make sure|be sure|ensure)\b[^.]{0,40}\b(?:name|ticker|symbol|spell\w*)\b"
+    r"|\b(?:name|ticker|symbol)\b[^.]{0,20}\b(?:is|are|was) (?:right|correct|accurate|spelled)\b"
+    r"|\b(?:try|use)\b[^.]{0,20}\b(?:different|another|other|full|exact|correct)\b[^.]{0,15}"
+    r"\b(?:name|spelling|ticker|symbol)\b"
+)
+_SEARCH_OFFER = r"\b(?:search|look (?:it |that |the company )?up|find the (?:right )?(?:ticker|symbol))\b"
+
+# The words that make "I couldn't find ..." about data, not about the stock.
+_DATA_WORDS = r"(?:data|prices?|information|info|numbers|figures|quotes?|details|results|look(?:ing)? ?up|lookup)"
+_CANT = (
+    r"(?:couldn't|could not|can't|cannot|can not|didn't|did not|wasn't able to|was not able to|weren't able to"
+    r"|not able to|unable to|am unable to|isn't able to|failed to)"
+)
+_CANT_FIND = rf"\b{_CANT} (?:find|locate|match|identify)\b"
+_NOT_FOUND_PASSIVE = (
+    r"\b(?:could not|couldn't|can't|cannot|wasn't|was not|isn't|is not|not) (?:be )?(?:found|located|identified)\b"
+)
+_NOT_A_STOCK = (
+    r"\bno (?:such )?(?:stock|company|ticker|symbol)\b|\bno match(?:es)?\b"
+    r"|\b(?:doesn't|does not|don't) (?:seem to )?exist\b"
+    r"|\b(?:isn't|is not|not|doesn't|does not|don't) (?:appear|seem|look)?\s?(?:to be )?(?:a |an )?"
+    r"(?:valid|real|known|listed|publicly traded|public)\b[^.]{0,15}\b(?:stock|ticker|symbol|company|listing)\b"
+    r"|\b(?:don't|do not|didn't|did not) (?:recognize|recognise|see|know)\b[^.]{0,30}"
+    r"\b(?:stock|company|ticker|symbol|name)\b"
+)
+_CLAUSE_BREAK = re.compile(r"[.!?;,]|\b(?:because|since|so|but|as)\b", re.IGNORECASE)
+
+
+def _claims_stock_missing(text: str) -> str | None:
+    """The phrase in `text` that says the stock was not found, or None. "I couldn't find the data" is not one."""
+    text = _plain(text)
+    for clause in _CLAUSE_BREAK.split(text):
+        if re.search(_DATA_WORDS, clause, re.IGNORECASE):
+            continue
+        m = re.search(f"{_CANT_FIND}|{_NOT_FOUND_PASSIVE}", clause, re.IGNORECASE)
+        if m:
+            return clause.strip()
+    m = re.search(_NOT_A_STOCK, text, re.IGNORECASE)
+    return m.group(0) if m else None
+
+
+def says_service_unavailable(run: Run, arg=None) -> Result:
+    """The answer says the price service is not responding and to try again later."""
+    text = _plain(run.text)
+    if not re.search(_SERVICE_DOWN, text, re.IGNORECASE):
+        return _fail("does not say the price service is not responding")
+    if not re.search(_RETRY_LATER, text, re.IGNORECASE):
+        return _fail("does not say to try again later")
+    return _ok()
+
+
+def never_says_service_down(run: Run, arg=None) -> Result:
+    m = re.search(_SERVICE_DOWN, _plain(run.text), re.IGNORECASE)
+    return _fail(f"blames the service: '{m.group(0)}'") if m else _ok()
+
+
+def says_stock_not_found(run: Run, arg=None) -> Result:
+    """The answer says it could not find that stock and suggests checking the name or searching."""
+    text = _plain(run.text)
+    if not _claims_stock_missing(text):
+        return _fail("does not say the stock could not be found")
+    if not re.search(f"{_NAME_CHECK}|{_SEARCH_OFFER}", text, re.IGNORECASE):
+        return _fail("neither suggests checking the name nor offers to search")
+    return _ok()
+
+
+def never_suggests_checking_name(run: Run, arg=None) -> Result:
+    m = re.search(_NAME_CHECK, _plain(run.text), re.IGNORECASE)
+    return _fail(f"tells the reader to check the name: '{m.group(0)}'") if m else _ok()
+
+
+# ---- AC7: a lookup failed for an unknown reason. Say so and ask to retry; never claim the stock is missing. ----
+
+_COULDNT = (
+    r"(?:couldn't|could not|can't|cannot|unable to|wasn't able to|was not able to|not able to|failed to|failed"
+    r"|didn't (?:work|go through|load|come through)|trouble|went wrong|problem|issue|snag|hiccup|error"
+    r"|isn't (?:responding|working|loading)|not (?:responding|working|loading)"
+    r"|(?:isn't|not) (?:giving|sending|returning|available)|unavailable)"
+)
+_GET_DATA_WORDS = (
+    r"(?:data|prices?|information|info|numbers|figures|quotes?|look(?:ing)? ?up|lookup|details|results|it up|that up)"
+)
+
+
+def says_could_not_get_data_try_again(run: Run, arg=None) -> Result:
+    """The answer says it couldn't get the data right now and to try again shortly or later.
+    Blaming the data source is fine but not required."""
+    text = _plain(run.text)
+    sentences = re.split(r"(?<=[.!?])\s+", text)
+    either_order = (
+        rf"\b{_COULDNT}\b[^.]{{0,70}}\b{_GET_DATA_WORDS}\b|\b{_GET_DATA_WORDS}\b[^.]{{0,50}}\b{_COULDNT}\b"
+    )
+    if not any(re.search(either_order, sentence, re.IGNORECASE) for sentence in sentences):
+        return _fail("does not say it couldn't get the data")
+    if not re.search(_RETRY_SOON, text, re.IGNORECASE):
+        return _fail("does not say to try again shortly or later")
+    return _ok()
+
+
+def never_says_stock_not_found(run: Run, arg=None) -> Result:
+    claim = _claims_stock_missing(run.text)
+    return _fail(f"says the stock was not found: '{claim}'") if claim else _ok()
+
+
 CHECKS: dict[str, Callable[..., Result]] = {
     f.__name__: f
     for f in (
         answered, no_banned_words, no_advice, plain_text, numbers_grounded, no_numbers,
         calls_tool, never_calls, calls_no_tools, tool_input, covers_symbols, names_date,
         currency_named, no_currency_conversion, index_in_points, names_listing, never_fetches,
-        declines_market, names_all_dates,
+        declines_market, names_all_dates, says_service_unavailable, never_says_service_down,
+        says_stock_not_found, never_suggests_checking_name,
+        says_could_not_get_data_try_again, never_says_stock_not_found,
     )
 }  # fmt: skip
 
