@@ -51,7 +51,16 @@ class DailyLimit:
 
     def resets_at(self) -> datetime:
         """The next UTC midnight."""
-        today = self._now().astimezone(UTC).date()
+        return self._next_midnight(self._now())
+
+    def seconds_until_reset(self) -> int:
+        """Whole seconds from this limit's own clock to resets_at(), never less than 1 (for Retry-After)."""
+        now = self._now()
+        return max(int((self._next_midnight(now) - now).total_seconds()), 1)
+
+    @staticmethod
+    def _next_midnight(now: datetime) -> datetime:
+        today = now.astimezone(UTC).date()
         return datetime.combine(today + timedelta(days=1), time.min, tzinfo=UTC)
 
     def reset(self) -> None:
