@@ -26,7 +26,6 @@ from __future__ import annotations
 import json
 import os
 from collections.abc import Iterator
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
@@ -108,10 +107,9 @@ def chat(request: Request, body: ChatRequest) -> Response:
     # Checked after the per-minute limit and after validation, so only real requests use up the day.
     if not daily_limit.try_take(configured_limit()):
         resets_at = daily_limit.resets_at()
-        retry_after = max(int((resets_at - datetime.now(UTC)).total_seconds()), 1)
         return JSONResponse(
             status_code=429,
-            headers={"Retry-After": str(retry_after)},
+            headers={"Retry-After": str(daily_limit.seconds_until_reset())},
             content={
                 "code": "daily_limit",
                 "detail": "Today's question limit has been reached.",
