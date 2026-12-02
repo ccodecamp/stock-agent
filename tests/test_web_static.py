@@ -103,3 +103,68 @@ def test_service_worker_never_touches_api_calls():
     sw = (ROOT / "web" / "sw.js").read_text()
     assert 'startsWith("/api/")' in sw
     assert 'request.method !== "GET"' in sw
+
+
+POOL = {
+    "snapshot": ["How's Nvidia doing?", "How's Toyota doing?", "How's the S&P 500 doing?"],
+    "what-if": [
+        "If I'd put $100 into Apple a year ago, what would I have now?",
+        "If I'd put $100 into Amazon two years ago, what would I have now?",
+        "If I'd put $100 into Microsoft a year ago, what would I have now?",
+    ],
+    "pattern": [
+        "Does buying Tesla after a big drop usually work?",
+        "Does buying Amazon after a big drop usually work?",
+        "Does buying Apple when its price starts climbing usually work?",
+    ],
+    "trend": [
+        "How has Nike done over the last 6 months?",
+        "How has Netflix done over the last year?",
+        "How has Costco done over the last 2 years?",
+    ],
+}
+
+
+def _page_chips() -> list[tuple[str, str]]:
+    """(data-type, text) of every chip button in web/index.html."""
+    import html as htmllib
+
+    page = (ROOT / "web" / "index.html").read_text()
+    chips = []
+    for m in re.finditer(r"<button\b([^>]*)>(.*?)</button>", page, re.S):
+        attrs = m.group(1)
+        if not re.search(r'class="[^"]*\bchip\b', attrs):
+            continue
+        kind = re.search(r'data-type="([^"]*)"', attrs)
+        chips.append((kind.group(1) if kind else "", htmllib.unescape(m.group(2)).strip()))
+    return chips
+
+
+def test_page_holds_the_twelve_question_pool_three_per_type():
+    # AC1
+    chips = _page_chips()
+    assert len(chips) == 12
+    for kind, texts in POOL.items():
+        assert sorted(t for k, t in chips if k == kind) == sorted(texts)
+    assert len({t for _, t in chips}) == 12
+
+
+@pytest.mark.parametrize("text", [t for texts in POOL.values() for t in texts])
+def test_every_pool_question_is_plain_english_and_fits_the_composer(text):
+    # AC2: checked on the spec's pool, and the page must contain it (AC1)
+    banned = ["rsi", "bollinger", "sma", "macd", "moving average", "overbought", "oversold",
+              "should i", "buy now", "sell", "hold"]
+    assert not [w for w in banned if w in text.lower()]
+    assert len(text) <= 1000
+    assert text in {t for _, t in _page_chips()}
+
+
+def test_chips_on_the_page_obey_the_content_rules():
+    # AC2: the texts actually in the page, whatever they are
+    banned = ["rsi", "bollinger", "sma", "macd", "moving average", "overbought", "oversold",
+              "should i", "buy now", "sell", "hold"]
+    chips = _page_chips()
+    assert chips
+    for _, text in chips:
+        assert not [w for w in banned if w in text.lower()], text
+        assert len(text) <= 1000

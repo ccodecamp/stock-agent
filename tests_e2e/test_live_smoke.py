@@ -18,7 +18,7 @@ pytestmark = pytest.mark.skipif(not LIVE_URL, reason="set E2E_LIVE_URL to run ag
 def test_live_site_renders_the_chat_page(page: Page):
     page.goto(LIVE_URL)
     expect(page).to_have_title("Stock Guide")
-    expect(page.locator(".chip")).to_have_count(4)
+    expect(page.locator(".chip:visible")).to_have_count(4)  # AC3
     expect(page.locator("#input")).to_be_enabled()
 
 
