@@ -30,6 +30,14 @@ Input: $ARGUMENTS
 Keep a running log for the final report: each agent call, its verdict, and
 its token count from the task result.
 
+**Token budget: 200,000 tokens for the whole run**, all agents added up. After
+every agent call, add its tokens to the running total and show the total in
+one line. If the total passes 160,000 (80%), say so. If it passes 200,000, stop
+before the next call and ask the user: continue (with a new limit they name),
+or stop. Never keep going on your own. Fewer rounds is the main way to stay
+under: a small spec, tests only for what the spec asks, and no repeat calls
+that don't change anything.
+
 ## 1. Spec: `pm`
 
 Call the `pm` agent with the idea (or issue) and a slug.
@@ -56,6 +64,8 @@ Call `tester` with: `mode write, slug <slug>`.
 - Check the tests really fail before any code exists: run `pytest -q` on the
   files in `tests.lock`. If one passes, send it back to `tester`.
 - Save the tester's report as `.agents/work/<slug>/test-plan.md`.
+- **At most 2 tester write rounds** (the first write plus one fix). If the
+  tests are still wrong after that, stop and ask the user.
 
 ## 4. Code: `developer`, then `tester` (mode "verify")
 
@@ -130,5 +140,6 @@ On a yes:
 - Check agent claims before you repeat them to the user: a passing test,
   an unchanged lock, a file:line. Run the command or open the file.
 - Never edit the spec, the tests or the code yourself to get past a step.
-- When any cap is hit, or an agent's answer doesn't fit its report format,
-  stop and ask the user. Show the latest handoff files.
+- When any cap is hit (including the token budget), or an agent's answer
+  doesn't fit its report format, stop and ask the user. Show the latest
+  handoff files.
