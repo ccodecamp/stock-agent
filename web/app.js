@@ -516,6 +516,15 @@ input.addEventListener("keydown", (e) => {
   }
 });
 
+// All 12 example questions start hidden in the page. Show one of each type, picked once per page load.
+const chipsByType = {};
+document.querySelectorAll(".chip").forEach((chip) => {
+  (chipsByType[chip.dataset.type] ||= []).push(chip);
+});
+Object.values(chipsByType).forEach((group) => {
+  group[Math.floor(Math.random() * group.length)].hidden = false;
+});
+
 document.querySelectorAll(".chip").forEach((chip) => {
   chip.addEventListener("click", () => send(chip.textContent));
 });

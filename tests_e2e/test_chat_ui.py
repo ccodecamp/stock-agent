@@ -7,12 +7,30 @@ from playwright.sync_api import Page, expect
 
 from .conftest import answer, sse
 
-CHIPS = [
-    "How's Nvidia doing?",
-    "If I'd put $100 into Apple a year ago, what would I have now?",
-    "Does buying Tesla after a big drop usually work?",
-    "How has Nike done over the last 6 months?",
-]
+POOL = {
+    "snapshot": ["How's Nvidia doing?", "How's Toyota doing?", "How's the S&P 500 doing?"],
+    "what-if": [
+        "If I'd put $100 into Apple a year ago, what would I have now?",
+        "If I'd put $100 into Amazon two years ago, what would I have now?",
+        "If I'd put $100 into Microsoft a year ago, what would I have now?",
+    ],
+    "pattern": [
+        "Does buying Tesla after a big drop usually work?",
+        "Does buying Amazon after a big drop usually work?",
+        "Does buying Apple when its price starts climbing usually work?",
+    ],
+    "trend": [
+        "How has Nike done over the last 6 months?",
+        "How has Netflix done over the last year?",
+        "How has Costco done over the last 2 years?",
+    ],
+}
+
+
+def reload_with_random(page: Page, value: float):
+    """Fix Math.random before the page's own scripts run, then reload so the chips are re-picked."""
+    page.add_init_script(f"Math.random = () => {value};")
+    page.reload()
 
 
 def ask(page: Page, text: str):
@@ -20,18 +38,28 @@ def ask(page: Page, text: str):
     page.locator("#send").click()
 
 
-def test_empty_state_shows_four_chips_and_no_new_chat_button(chat, page):
-    expect(page.locator(".chip")).to_have_text(CHIPS)
+@pytest.mark.parametrize("value, index", [(0, 0), (0.999999, 2)])
+def test_empty_state_shows_one_random_chip_per_type_and_no_new_chat_button(chat, page, value, index):
+    # AC3
+    reload_with_random(page, value)
+    expect(page.locator(".chip")).to_have_count(12)
+    visible = page.locator(".chip:visible")
+    expect(visible).to_have_count(4)
+    assert visible.all_inner_texts() == [texts[index] for texts in POOL.values()]
     expect(page.locator("#new-chat")).to_be_hidden()
     expect(page.locator("#empty")).to_be_visible()
 
 
 def test_clicking_a_chip_sends_its_exact_text(chat, page):
+    # AC4
     chat.reply(answer("Fine."))
-    page.locator(".chip").first.click()
-    expect(page.locator(".msg.user")).to_have_text(CHIPS[0])
+    first = page.locator(".chip:visible").first
+    text = first.inner_text().strip()
+    assert text in [t for texts in POOL.values() for t in texts]
+    first.click()
+    expect(page.locator(".msg.user")).to_have_text(text)
     expect(page.locator("#empty")).to_be_hidden()
-    assert chat.requests[0]["messages"][-1] == {"role": "user", "content": CHIPS[0]}
+    assert chat.requests[-1]["messages"][-1] == {"role": "user", "content": text}
 
 
 def test_enter_sends_and_shift_enter_adds_a_newline(chat, page):
