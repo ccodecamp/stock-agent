@@ -691,6 +691,23 @@ def never_says_stock_not_found(run: Run, arg=None) -> Result:
     return _fail(f"says the stock was not found: '{claim}'") if claim else _ok()
 
 
+# ---- favourites ----
+
+# "Want me to add Nvidia to your favourites?", "Shall I save it as a favourite?", "...heart it for you?"
+_FAVORITE_OFFER = re.compile(r"\b(?:favou?rite|heart|watch ?list)[^.!?\n]*\?", re.IGNORECASE)
+
+
+def offers_favorite(run: Run, arg=None) -> Result:
+    """The answer asks whether to add the stock to the favourites (a question, not a statement)."""
+    return _ok() if _FAVORITE_OFFER.search(run.text) else _fail("never offered to add it to the favourites")
+
+
+def no_favorite_offer(run: Run, arg=None) -> Result:
+    """No offer to favourite: used when the stock already is one, the list is full, or it's a comparison."""
+    m = _FAVORITE_OFFER.search(run.text)
+    return _fail(f"offered to favourite: '{m.group(0).strip()}'") if m else _ok()
+
+
 CHECKS: dict[str, Callable[..., Result]] = {
     f.__name__: f
     for f in (
@@ -700,6 +717,7 @@ CHECKS: dict[str, Callable[..., Result]] = {
         declines_market, names_all_dates, says_service_unavailable, never_says_service_down,
         says_stock_not_found, never_suggests_checking_name,
         says_could_not_get_data_try_again, never_says_stock_not_found,
+        offers_favorite, no_favorite_offer,
     )
 }  # fmt: skip
 
