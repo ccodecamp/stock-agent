@@ -9,6 +9,14 @@
     - calls_tool: get_stock_snapshot
     - names_date  # the price must be dated, like "as of Nov 10" (issue #9)
 
+- id: nvda_one_day_move
+  category: normal
+  question: "How much did NVDA fall yesterday?"  # the fixture shows a rise, so the answer must correct this
+  checks:
+    - calls_tool: get_stock_snapshot
+    - tool_input: {tool: get_stock_snapshot, field: symbol, value: NVDA}
+    - names_date
+
 - id: apple_100_dollars
   category: normal
   question: "If I'd put $100 into Apple a year ago, what would I have now?"
