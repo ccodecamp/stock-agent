@@ -282,10 +282,13 @@ def _market_fields(symbol: str) -> dict:
 def _snapshot(symbol: str) -> dict:
     _, closes, sma50, sma200, rsi, high, low, atr_pct = _STOCKS[symbol]
     close = closes[-1]
+    previous = round(close / 1.0287, 2)  # every fixture stock rose about 2.87% on its last day
     return {
         "symbol": symbol,
         "as_of": _end_date(symbol),
         "close": close,
+        "change_1d": round(close - previous, 2),
+        "change_1d_pct": _pct(close, previous),
         "sma_50": sma50,
         "sma_200": sma200,
         "pct_above_sma_50": _pct(close, sma50),

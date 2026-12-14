@@ -328,7 +328,8 @@ TOOLS: list[dict] = [
     {
         "name": "get_stock_snapshot",
         "description": (
-            "Get where a stock or index stands today versus its own history: latest price, how it compares to its "
+            "Get where a stock or index stands today versus its own history: latest price, how much it moved on the "
+            "last trading day, how it compares to its "
             "typical price over the last 50 and 200 trading days, recent buying pressure, how much it swings "
             "day to day, and its 52-week high and low. Use for 'how is X doing' questions."
         ),

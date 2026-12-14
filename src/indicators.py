@@ -21,6 +21,8 @@ class IndicatorSnapshot:
     symbol: str
     as_of: str  # ISO date
     close: float
+    change_1d: float  # last close minus the close before it
+    change_1d_pct: float
 
     sma_50: float
     sma_200: float
@@ -77,6 +79,7 @@ def compute_indicators(
     atr = AverageTrueRange(high=high, low=low, close=close, window=14).average_true_range()
 
     last_close = _safe_last(close)
+    prev_close = float(close.dropna().iloc[-2])
     last_sma_s = _safe_last(sma_s)
     last_sma_l = _safe_last(sma_l)
     last_rsi = _safe_last(rsi)
@@ -103,6 +106,8 @@ def compute_indicators(
         symbol=symbol,
         as_of=df.index[-1].strftime("%Y-%m-%d"),
         close=round(last_close, 2),
+        change_1d=round(last_close - prev_close, 2),
+        change_1d_pct=round((last_close / prev_close - 1) * 100, 2),
         sma_50=round(last_sma_s, 2),
         sma_200=round(last_sma_l, 2),
         pct_above_sma_50=round((last_close / last_sma_s - 1) * 100, 2),

@@ -37,6 +37,16 @@ def test_compute_indicators_basic_ranges():
     assert snap.rsi_zone in {"oversold", "neutral", "overbought"}
 
 
+def test_one_day_change_comes_from_the_last_two_closes():
+    df = _synthetic_df()
+    df.iloc[-2, df.columns.get_loc("Close")] = 200.0
+    df.iloc[-1, df.columns.get_loc("Close")] = 190.0
+    snap = compute_indicators("TEST", df)
+
+    assert snap.change_1d == -10.0
+    assert snap.change_1d_pct == -5.0
+
+
 def test_zone_classification():
     df = _synthetic_df()
     snap = compute_indicators("TEST", df, rsi_oversold=999, rsi_overbought=-1)
